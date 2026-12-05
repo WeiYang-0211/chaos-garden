@@ -31,6 +31,17 @@ function roofGeometry(halfW, height, curl) {
   return geo;
 }
 
+// Hip ridge (sumi-mune) running down one roof corner, along the +x+z diagonal. Returns the
+// geometry so the caller can rotate it onto the other three corners.
+function hipGeometry(halfW, height, curl) {
+  const pts = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    pts.push(new THREE.Vector3(halfW * t, roofY(t, 1, height, curl) + 0.03, halfW * t));
+  }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 12, 0.075, 5);
+}
+
 export function createPagoda(ctx) {
   const root = new THREE.Group();
   const gy = groundHeight(PAGODA_POS.x, PAGODA_POS.z);
@@ -42,6 +53,7 @@ export function createPagoda(ctx) {
   const white = std(0xf1ebde);
   const wood = std(0x5a3322, { roughness: 0.7 });
   const tile = std(0x3a3e44, { roughness: 0.55, metalness: 0.15, side: THREE.DoubleSide });
+  const ridge = std(0x2b2e33, { roughness: 0.5, metalness: 0.2 });
   const under = std(0x2a1c16, { side: THREE.DoubleSide });
   const stone = std(0x8f8b82, { flatShading: true });
   const gold = std(0xc9a24a, { roughness: 0.35, metalness: 0.8 });
@@ -85,6 +97,12 @@ export function createPagoda(ctx) {
     const rh = 0.95 - i * 0.05, curl = 0.65;
     tier.add(mesh(roofGeometry(ew, rh, curl), tile, 0, bh + 0.28, 0));
     tier.add(mesh(roofGeometry(ew - 0.05, rh, curl), under, 0, bh + 0.2, 0));
+    const hip = hipGeometry(ew, rh, curl);
+    for (let c = 0; c < 4; c++) {
+      const h = mesh(hip, ridge, 0, bh + 0.28, 0);
+      h.rotation.y = (c * Math.PI) / 2;
+      tier.add(h);
+    }
 
     // wind bells at the four eave tips
     const tipY = bh + 0.28 + curl * 1.3 - 0.1;

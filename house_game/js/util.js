@@ -33,15 +33,36 @@ export function noise3(x, y, z) {
 }
 
 const MOSS = new THREE.Color(0x5d7a3a);
+
+// Deterministic per-seed PRNG: a rock built from a fixed seed must come out the same shape
+// on every load, because the garden layout depends on it.
+function seededRand(seed) {
+  let s = (Math.abs(Math.floor(seed * 9973)) % 233280) + 1;
+  return () => (s = (s * 9301 + 49297) % 233280) / 233280;
+}
+
 export function makeRockGeometry(seed = Math.random() * 100, mossy = 0.6, base = 0x77736c) {
   const geo = new THREE.IcosahedronGeometry(1, 3); // polyhedra are already non-indexed
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
+  // Cutting planes: each one flattens a patch of the blob into a facet, so the rock reads as
+  // chiselled stone rather than a lumpy potato. Vertices are projected onto the plane instead
+  // of clipped — the projection only depends on position, so the duplicated vertices of the
+  // non-indexed icosahedron stay welded and the mesh stays watertight.
+  const rnd = seededRand(seed);
+  const planes = Array.from({ length: 6 }, () => {
+    const n = new THREE.Vector3(rnd() * 2 - 1, rnd() * 1.4 - 0.5, rnd() * 2 - 1).normalize();
+    return [n.x, n.y, n.z, 0.72 + rnd() * 0.23];
+  });
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     const n = noise3(v.x * 1.6 + seed, v.y * 1.6 - seed, v.z * 1.6 + seed * 0.5);
     const n2 = noise3(v.x * 4 + seed, v.y * 4, v.z * 4 - seed) * 0.08;
     v.multiplyScalar(1 + n * 0.22 + n2);
+    for (const [nx, ny, nz, d] of planes) {
+      const over = v.x * nx + v.y * ny + v.z * nz - d;
+      if (over > 0) { v.x -= nx * over; v.y -= ny * over; v.z -= nz * over; }
+    }
     if (v.y < -0.35) v.y = -0.35 + (v.y + 0.35) * 0.2; // flatten the buried base
     pos.setXYZ(i, v.x, v.y, v.z);
   }

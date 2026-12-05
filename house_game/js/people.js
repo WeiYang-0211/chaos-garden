@@ -36,6 +36,8 @@ function person({ robe, sash = 0x2b2620, hair = 0x1c1a18, hat = null, bald = fal
   const head = new THREE.Group();
   head.position.y = 0.55;
   upper.add(head);
+  // neck: bridges the gap between the torso top (0.425) and the chin (0.5)
+  upper.add(mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.14, 6), skinM, 0, 0.47, 0));
   head.add(mesh(new THREE.SphereGeometry(0.15, 12, 10), skinM, 0, 0.1, 0));
   for (const sx of [-0.05, 0.05]) head.add(mesh(new THREE.SphereGeometry(0.018, 5, 4), std(0x111111), sx, 0.12, 0.135));
   if (!bald) {
