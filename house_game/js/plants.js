@@ -24,6 +24,7 @@ function sway(ctx, mat, strength = 1) {
       mvPosition = viewMatrix * wp;
       gl_Position = projectionMatrix * mvPosition;`);
   };
+  mat.customProgramCacheKey = () => `sway-${strength}`;
   return mat;
 }
 
@@ -38,9 +39,12 @@ function branchTree({ depth = 5, len = 2.2, rad = 0.3, bark, spread = 0.7, lift 
     geos.push(base.clone().applyMatrix4(m4));
     const end = start.clone().addScaledVector(dir, l);
     if (d === 0) { tips.push(end); return; }
-    const n = d > 3 ? 2 : 3;
+    const n = d === depth ? 4 : d > 2 ? 2 : 3;
     for (let i = 0; i < n; i++) {
-      const nd = dir.clone().add(new THREE.Vector3(rand(-1, 1), rand(-0.2, lift), rand(-1, 1)).multiplyScalar(spread)).normalize();
+      // Send the four main boughs in different directions, then let the tips wander.
+      const a = i * Math.PI / 2 + rand(-0.4, 0.4);
+      const nd = d === depth ? new THREE.Vector3(Math.cos(a), rand(0.45, 1.1), Math.sin(a)).normalize()
+        : dir.clone().add(new THREE.Vector3(rand(-1, 1), rand(-0.2, lift), rand(-1, 1)).multiplyScalar(spread)).normalize();
       grow(end, nd, l * rand(0.66, 0.8), r * 0.66, d - 1);
     }
   })(new THREE.Vector3(), new THREE.Vector3(rand(-0.1, 0.1), 1, rand(-0.1, 0.1)).normalize(), len, rad, depth);
@@ -196,28 +200,53 @@ function fallers(ctx) {
 }
 
 function bamboo(ctx) {
-  const N = 140;
-  const culmMat = sway(ctx, std(0x6f8f3e, { roughness: 0.6 }), 0.8);
-  const culms = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.11, 1, 6), culmMat, N);
-  const leafMat = sway(ctx, std(0x5f8a3a, { flatShading: true, side: THREE.DoubleSide }), 0.8);
-  const leaves = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1.6, 4), leafMat, N * 5);
-  const o = new THREE.Object3D(), c = new THREE.Color();
+  // Leave a window onto the mountains behind the gate. Each tuft fans out
+  // from its own branch rather than floating above an unrelated culm.
+  const N = ctx.lowPower ? 72 : 106, fans = 7, blades = 7;
+  const stalk = new THREE.CylinderGeometry(0.06, 0.095, 1, 6);
+  const culms = new THREE.InstancedMesh(stalk, sway(ctx, std(0xffffff), 0.55), N);
+  const sprigs = new THREE.InstancedMesh(stalk, culms.material, N * fans);
+  const leafGeo = new THREE.BufferGeometry();
+  leafGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, 0, 0, -0.13, 0.12, 0.4, 0, 0.19, 0.4, 0.13, 0.12, 0.4, 0, -0.12, 1,
+  ], 3));
+  leafGeo.setIndex([0,1,2, 0,2,3, 1,4,2, 2,4,3]);
+  leafGeo.computeVertexNormals();
+  const leafMat = sway(ctx, std(0xffffff, { flatShading: true, side: THREE.DoubleSide }), 0.55);
+  const leaves = new THREE.InstancedMesh(leafGeo, leafMat, N * fans * blades);
+  const o = new THREE.Object3D(), c = new THREE.Color(), tip = new THREE.Vector3();
+  const place = (inst, i, x, y, z, vector, width, color) => {
+    o.position.set(x, y, z).addScaledVector(vector, 0.5);
+    o.scale.set(width, vector.length(), width);
+    o.quaternion.setFromUnitVectors(UP, vector.normalize());
+    o.updateMatrix(); inst.setMatrixAt(i, o.matrix); inst.setColorAt(i, c.set(color));
+  };
+  const greens = [0x508457, 0x638e54, 0x416f55, 0x7b9d58, 0x427456];
   for (let i = 0; i < N; i++) {
-    const x = rand(-34, 34), z = rand(-27, -20.5), h = rand(8, 13);
-    const lx = rand(-0.06, 0.06), lz = rand(-0.06, 0.06);
-    o.position.set(x, h / 2, z); o.rotation.set(lx, 0, lz); o.scale.set(1, h, 1); o.updateMatrix();
-    culms.setMatrixAt(i, o.matrix);
-    culms.setColorAt(i, c.setHSL(rand(0.22, 0.27), 0.45, rand(0.3, 0.42)));
-    for (let k = 0; k < 5; k++) {
-      o.position.set(x + rand(-0.9, 0.9) + lz * h, h * rand(0.62, 1.02), z + rand(-0.9, 0.9) - lx * h);
-      o.rotation.set(rand(-0.6, 0.6), rand(0, 6), rand(-0.6, 0.6)); o.scale.set(rand(0.8, 1.4), rand(0.8, 1.4), 0.25); o.updateMatrix();
-      leaves.setMatrixAt(i * 5 + k, o.matrix);
-      leaves.setColorAt(i * 5 + k, c.setHSL(rand(0.2, 0.28), 0.5, rand(0.25, 0.4)));
+    const side = i % 2 ? 1 : -1;
+    const x = side * rand(5, 39), z = rand(-30, -21);
+    const h = (6.5 + 2.4 * Math.cos(x * 0.48)) * Math.min(1, Math.abs(x) / 11) + rand(0, 4);
+    const dx = rand(-1.1, 1.1), dz = rand(-0.7, 0.7);
+    place(culms, i, x, -1, z, tip.set(dx, h + 1, dz), rand(.55, 1), 0x698650);
+    for (let j = 0; j < fans; j++) {
+      const k = i * fans + j, y = h * (.42 + j * .09), a = i + j * 2.4;
+      const px = x + dx * y / h, pz = z + dz * y / h;
+      const r = rand(.8, 1.75) * (1 - .08 * j), up = rand(.3, 1);
+      const bx = r * Math.cos(a), bz = r * Math.sin(a);
+      place(sprigs, k, px, y, pz, tip.set(bx, up, bz), .22, 0x60814b);
+      for (let l = 0; l < blades; l++) {
+        const t = .58 + .42 * l / blades, index = k * blades + l;
+        o.position.set(px + bx * t, y + up * t, pz + bz * t);
+        o.rotation.set(rand(-.48,.65), Math.PI / 2 - a + rand(-1.2,1.2), rand(-.5,.5), 'YXZ');
+        o.scale.set(rand(.65,1.35), 1, rand(.55,1.45)); o.updateMatrix();
+        leaves.setMatrixAt(index, o.matrix);
+        leaves.setColorAt(index, c.set(greens[index % greens.length]));
+      }
     }
   }
   culms.castShadow = leaves.castShadow = true;
   const grp = new THREE.Group();
-  grp.add(culms, leaves);
+  grp.add(culms, sprigs, leaves);
   ctx.scene.add(grp);
   interactive(ctx, grp, {
     name: '竹林', hint: '点击唤起一阵风',
@@ -229,48 +258,82 @@ function bamboo(ctx) {
   });
 }
 
+// A subdued treeline beyond the walls also frames the reverse view on an
+// orbit. Keep it in a single instanced mesh, separate from pickable trees.
+function distantGrove(ctx) {
+  const clusters = ctx.lowPower ? 42 : 65;
+  const trees = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
+    std(0xffffff, { flatShading: true }), clusters * 9);
+  const o = new THREE.Object3D(), c = new THREE.Color();
+  const palette = [0x5e816b, 0x517265, 0x7f9b74, 0x6c9080, 0x77927c];
+  for (let i = 0; i < clusters; i++) {
+    const angle = i * Math.PI * 2 / clusters;
+    const d = 43 + 5 * Math.sin(angle * 11);
+    const x = d * Math.cos(angle), z = d * Math.sin(angle);
+    for (let j = 0; j < 9; j++) {
+      const px = x + rand(-4, 4), pz = z + rand(-3, 3), r = rand(1.1, 2.5);
+      const h = r * rand(.8, 1.9);
+      o.position.set(px, groundHeight(px, pz) + h * .35, pz);
+      o.scale.set(r, h, r); o.rotation.y = rand(0, 6); o.updateMatrix();
+      trees.setMatrixAt(i * 9 + j, o.matrix);
+      trees.setColorAt(i * 9 + j, c.set(palette[(i + j) % palette.length]));
+    }
+  }
+  ctx.scene.add(trees);
+}
+
 export function createPlants(ctx) {
   const spawn = fallers(ctx);
 
-  const cherry = new THREE.Group();
-  cherry.position.set(-21.5, groundHeight(-21.5, -14.5), -14.5);
-  const ct = branchTree({ depth: 5, len: 2.0, rad: 0.32, bark: 0x4a3530, spread: 0.85, lift: 0.25 });
-  cherry.add(ct.trunk, foliage(ctx, ct.tips, 'cherry', 5));
-  cherry.scale.setScalar(1.15);
-  ctx.scene.add(cherry);
-
-  const maple = new THREE.Group();
-  maple.position.set(-23, groundHeight(-23, 9), 9);
-  const mt = branchTree({ depth: 5, len: 1.7, rad: 0.25, bark: 0x3d2b22, spread: 0.8, lift: 0.4 });
-  maple.add(mt.trunk, foliage(ctx, mt.tips, 'maple', 4, [0.25, 0.4]));
-  ctx.scene.add(maple);
-
-  const tipsWorld = (grp, tips) => tips.map((t) => grp.localToWorld(t.clone()));
-  cherry.updateMatrixWorld(true); maple.updateMatrixWorld(true);
-  const cherryTips = tipsWorld(cherry, ct.tips), mapleTips = tipsWorld(maple, mt.tips);
-  const pickTip = (arr) => arr[(Math.random() * arr.length) | 0];
-
-  // Ambient fall follows the season; a click shakes loose a burst (snow clumps in winter).
-  const accs = { cherry: 0, maple: 0 };
-  const TIPS = { cherry: cherryTips, maple: mapleTips };
-  ctx.updaters.push((dt) => {
-    for (const key of ['cherry', 'maple']) {
-      const cfg = ctx.season.trees[key];
-      accs[key] += dt * cfg.fall * (1 + ctx.uWind.value);
-      while (accs[key] > 1) { accs[key] -= 1; spawn(pickTip(TIPS[key]), 0.4, cfg.colors, 1); }
+  // Trees of the same species share both the branch geometry and the live
+  // foliage instance attributes. Only their world-space falling tips differ.
+  function grove(key, tree, sizes, name, sites) {
+    const crown = foliage(ctx, tree.tips, key, ctx.lowPower ? 3 : 4, sizes);
+    const tips = [];
+    for (const [x, z, width, height, depth, angle] of sites) {
+      const group = new THREE.Group();
+      group.position.set(x, groundHeight(x, z), z);
+      group.scale.set(width, height, depth);
+      group.rotation.y = angle;
+      const leaves = crown.clone();
+      leaves.instanceColor = crown.instanceColor;
+      leaves.instanceMatrix = crown.instanceMatrix;
+      group.add(tree.trunk.clone(), leaves);
+      ctx.scene.add(group);
+      const localTips = tree.tips.map(t => group.localToWorld(t.clone()));
+      tips.push(...localTips);
+      interactive(ctx, group, {
+        name, hint: '点击摇动树枝',
+        onClick: () => {
+          const cfg = ctx.season.trees[key];
+          for (let i = 0; i < 10; i++) spawn(localTips[Math.floor(rand(0, localTips.length))], .6, cfg.colors, 7);
+          if (key === 'cherry' && ctx.season.id === 'spring') ctx.sfx.chime();
+          else ctx.sfx.noise(.8, { gain: .1, freq: 2500, q: .4 });
+          say(ctx, group, cfg.say, key === 'cherry' ? 8.5 : 6.5);
+        },
+      });
     }
-  });
-  const shake = (key, grp, bursts, h) => {
-    const cfg = ctx.season.trees[key];
-    for (let i = 0; i < bursts; i++) spawn(pickTip(TIPS[key]), 0.6, cfg.colors, 7);
-    if (key === 'cherry' && ctx.season.id === 'spring') ctx.sfx.chime();
-    else ctx.sfx.noise(0.8, { gain: 0.1, freq: 2500, q: 0.4 });
-    say(ctx, grp, cfg.say, h);
-  };
-  interactive(ctx, cherry, { name: '枝垂樱', hint: '点击摇动树枝', onClick: () => shake('cherry', cherry, 12, 7.5) });
-  interactive(ctx, maple, { name: '枫树', hint: '点击摇动树枝', onClick: () => shake('maple', maple, 8, 6.5) });
+    let acc = 0;
+    ctx.updaters.push(dt => {
+      const cfg = ctx.season.trees[key];
+      acc += dt * cfg.fall * sites.length * (1 + ctx.uWind.value);
+      while (acc > 1) {
+        acc--;
+        spawn(tips[Math.floor(rand(0, tips.length))], .4, cfg.colors, 1);
+      }
+    });
+  }
+  const cherry = branchTree({ depth: 5, len: 2.35, rad: .39, bark: 0x4a3530, spread: .85, lift: .25 });
+  grove('cherry', cherry, [.36, .59], '枝垂樱', [
+    [-21.5, -14.5, 1.55, 1.37, 1.32, 0],
+    [28.8, -11, 1.25, 1.18, 1.12, 2.1],
+    [-5.8, -27, 1.16, 1.26, 1, -1.3],
+  ]);
+  const maple = branchTree({ depth: 5, len: 1.7, rad: .25, bark: 0x3d2b22, spread: .8, lift: .4 });
+  grove('maple', maple, [.3, .45], '枫树', [[9, -15, 1, 1, 1, 0]]);
 
-  pine(ctx, 14, -16.6, 1.1);
+  pine(ctx, 14.8, -16.6, 1.1);
   pine(ctx, -24, -1.5, 0.95);
   bamboo(ctx);
+  distantGrove(ctx);
 }

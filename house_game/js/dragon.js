@@ -19,7 +19,7 @@ function flightPath(u, out) {
   return out.set(x, y, z);
 }
 // [x, z, influence radius, min altitude] — pagoda, cherry, back pine
-const OBSTACLES = [[PAGODA_POS.x, PAGODA_POS.z, 8, 19.5], [-21.5, -14.5, 7, 12], [14, -16.6, 5, 10]];
+const OBSTACLES = [[PAGODA_POS.x, PAGODA_POS.z, 8, 19.5], [-21.5, -14.5, 9, 14], [9, -15, 5, 9], [14.8, -16.6, 5, 10]];
 
 function scaleTexture() {
   const cv = document.createElement('canvas');
@@ -206,6 +206,13 @@ export function createDragon(ctx) {
   let first = true;
 
   ctx.updaters.push((dt, t) => {
+    // Keep the entire drawing surface visible from the top-down camera.
+    group.visible = pearl.visible = !ctx.sand.editing;
+    if (!group.visible) {
+      if (st.fireT > 0) st.fireT = fireLight.intensity = 0;
+      for (const f of fires) { f.life = 0; f.sp.visible = false; }
+      return;
+    }
     st.boost = Math.max(0, st.boost - dt * 0.9);
     st.u += dt * 0.085 * (1 + st.boost);
 

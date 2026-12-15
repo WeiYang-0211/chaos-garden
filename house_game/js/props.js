@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { rand, mesh, std, interactive, say, makeRockGeometry, rockMaterial, clamp } from './util.js';
-import { groundHeight } from './garden.js';
+import { groundHeight, TEA_X } from './garden.js';
 
 const stoneMat = std(0x8f8b82, { roughness: 0.95, flatShading: true });
 
@@ -145,13 +145,15 @@ function shishiOdoshi(ctx, x, z, rotY) {
 }
 
 function teaSet(ctx) {
-  const g = ctx.veranda;
-  const tray = mesh(new THREE.BoxGeometry(0.9, 0.05, 0.55), std(0x2a1a12), -3.4, 0.75, 0.2);
+  const g = new THREE.Group();
+  g.position.x = TEA_X;
+  ctx.veranda.add(g);
+  const tray = mesh(new THREE.BoxGeometry(0.9, 0.05, 0.55), std(0x2a1a12), 0, 0.75, 0.2);
   g.add(tray);
-  const pot = mesh(new THREE.SphereGeometry(0.16, 12, 8), std(0x3a2a22, { roughness: 0.4 }), -3.6, 0.9, 0.2);
+  const pot = mesh(new THREE.SphereGeometry(0.16, 12, 8), std(0x3a2a22, { roughness: 0.4 }), -.2, 0.9, 0.2);
   g.add(pot);
-  g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.16, 6).rotateZ(-1), std(0x3a2a22), -3.42, 0.93, 0.2));
-  for (const dx of [-3.25, -3.1]) g.add(mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10), std(0x9bb59a, { roughness: 0.3 }), dx, 0.82, 0.25));
+  g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.16, 6).rotateZ(-1), std(0x3a2a22), -.02, 0.93, 0.2));
+  for (const dx of [.15, .3]) g.add(mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10), std(0x9bb59a, { roughness: 0.3 }), dx, 0.82, 0.25));
   const steam = [];
   for (let i = 0; i < 4; i++) {
     const sp = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false }));
@@ -159,7 +161,7 @@ function teaSet(ctx) {
   }
   ctx.updaters.push((dt, t) => steam.forEach((sp, i) => {
     const k = (t * 0.4 + i / 4) % 1;
-    sp.position.set(-3.25 + Math.sin(t * 2 + i) * 0.04, 0.9 + k * 0.6, 0.25);
+    sp.position.set(.15 + Math.sin(t * 2 + i) * 0.04, 0.9 + k * 0.6, 0.25);
     sp.scale.setScalar(1 + k * 2);
     sp.material.opacity = 0.35 * (1 - k);
   }));

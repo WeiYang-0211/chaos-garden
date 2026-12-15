@@ -54,7 +54,7 @@ export function createSand(ctx) {
   // Paint a band of parallel grooves along a path: widest stroke first, cosine height profile.
   function bands(pathFn, half = HALF, cap = 'butt') {
     g.lineCap = cap; g.lineJoin = 'round';
-    const steps = 22;
+    const steps = Math.round(22 * half / HALF);
     for (let i = steps; i >= 1; i--) {
       const r = (half * i) / steps;
       const h = 0.5 + 0.5 * Math.cos((2 * Math.PI * r) / PERIOD);
@@ -86,25 +86,40 @@ export function createSand(ctx) {
   }
   paintBase();
 
-  // Live rake stroke: redraw only the trailing window of points each move.
+  // The monk draws unrecorded strokes. For the player, snapshot only once,
+  // when the first actual segment is drawn (not on a tap or every move).
   class Stroke {
-    constructor() { this.pts = []; }
+    constructor(brush = 'wide', player = false) {
+      this.pts = [];
+      this.brush = brush;
+      this.pending = player;
+      this.cap = player ? 'round' : 'butt';
+    }
     add(x, z) {
-      const last = this.pts[this.pts.length - 1];
-      if (last && Math.hypot(last[0] - x, last[1] - z) < 0.12) return false;
+      const last = this.pts.at(-1);
+      if (last && Math.hypot(last[0] - x, last[1] - z) < 0.07) return false;
       this.pts.push([x, z]);
-      if (this.pts.length > 40) this.pts.shift();
-      if (this.pts.length < 2) return true;
-      bands(() => {
+      if (this.pts.length > 24) this.pts.shift();
+      if (this.pts.length < 2) return false;
+      if (this.pending) { checkpoint(); this.pending = false; }
+      const trace = () => {
         g.moveTo(...toPx(...this.pts[0]));
         for (let i = 1; i < this.pts.length; i++) g.lineTo(...toPx(...this.pts[i]));
-      });
+      };
+      if (this.brush === 'erase') {
+        g.lineCap = g.lineJoin = 'round';
+        g.strokeStyle = 'rgb(128,128,128)';
+        g.lineWidth = 1.5 * PPU;
+        g.beginPath(); trace(); g.stroke();
+      } else {
+        bands(trace, this.brush === 'fine' ? HALF / 2 : HALF, this.cap);
+      }
       tex.needsUpdate = true;
       return true;
     }
   }
 
-  // Ripples from a dropped pebble: erase front + concentric grooves growing outward.
+  // Concentric grooves follow the spreading wavefront of a dropped pebble.
   const pebbleGeo = new THREE.SphereGeometry(0.12, 8, 6);
   const pebbleMat = std(0x55524c);
   const pebbles = []; // oldest first; capped so long sessions don't pile up draw calls
@@ -113,6 +128,7 @@ export function createSand(ctx) {
   const ringGeo = new THREE.RingGeometry(0.96, 1, 64);
   ringGeo.rotateX(-Math.PI / 2);
   function ripple(x, z, max = rand(2.2, 3.2)) {
+    if (editing) return;
     ripples.push({ x, z, r: 0, max, prevG: 0, rings: [] });
     for (let i = 0; i < 3; i++) {
       const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({
@@ -147,8 +163,10 @@ export function createSand(ctx) {
   ctx.updaters.push((dt) => {
     for (let i = ripples.length - 1; i >= 0; i--) {
       const rp = ripples[i];
-      rp.r = Math.min(rp.max + LAG, rp.r + dt * 1.4);
-      const gr = Math.max(0, rp.r - LAG);
+      // The last visible ring is delayed longer than LAG. Let its clock run
+      // until it fades, but never draw grooves past the intended radius.
+      rp.r += dt * 1.4;
+      const gr = Math.min(rp.max, Math.max(0, rp.r - LAG));
       if (gr > rp.prevG) { drawRippleAnnulus(rp, rp.prevG, gr); rp.prevG = gr; tex.needsUpdate = true; }
       for (const m of rp.rings) {
         const t = Math.max(0, rp.r - m.userData.delay);
@@ -156,11 +174,66 @@ export function createSand(ctx) {
         m.material.opacity = Math.max(0, 0.6 * (1 - t / rp.max));
       }
       if (rp.r >= rp.max + LAG && rp.rings.every((m) => m.material.opacity <= 0.01)) {
-        rp.rings.forEach((m) => { ctx.scene.remove(m); m.material.dispose(); });
+        disposeRings(rp);
         ripples.splice(i, 1);
       }
     }
   });
+
+  function disposeRings(rp) {
+    for (const m of rp.rings) { ctx.scene.remove(m); m.material.dispose(); }
+  }
+
+  function settleRipples() {
+    for (const rp of ripples) {
+      drawRippleAnnulus(rp, rp.prevG, rp.max);
+      disposeRings(rp);
+    }
+    if (ripples.length) tex.needsUpdate = true;
+    ripples.length = 0;
+  }
+
+  // Store just the height channel, not RGBA (2.4 MB per step). Limit the
+  // stack and release it as soon as the player leaves the rake view.
+  let editing = false;
+  const history = [];
+  const limit = ctx.lowPower ? 4 : 8;
+  function checkpoint() {
+    if (history.length === limit) history.shift();
+    const pixels = g.getImageData(0, 0, cw, ch).data;
+    const height = new Uint8Array(cw * ch);
+    for (let i = 0; i < height.length; i++) height[i] = pixels[i * 4];
+    history.push({ height, stones: pebbles.slice() });
+  }
+  function clearStones() {
+    for (const peb of pebbles) ctx.scene.remove(peb);
+    pebbles.length = 0;
+  }
+  function undo() {
+    const saved = history.pop();
+    if (!saved) return;
+    const image = g.createImageData(cw, ch), data = image.data;
+    for (let i = 0; i < saved.height.length; i++) {
+      const k = i * 4;
+      data[k] = data[k + 1] = data[k + 2] = saved.height[i]; data[k + 3] = 255;
+    }
+    g.putImageData(image, 0, 0);
+    clearStones();
+    for (const peb of saved.stones) { ctx.scene.add(peb); pebbles.push(peb); }
+    tex.needsUpdate = true;
+  }
+  function reset() {
+    settleRipples();
+    if (editing) checkpoint();
+    clearStones();
+    paintBase();
+  }
+  function setEditing(on) {
+    if (editing === on) return;
+    editing = on;
+    if (on) settleRipples();
+    history.length = 0;
+  }
 
   const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -SAND.Y);
   const hit = new THREE.Vector3();
@@ -171,5 +244,9 @@ export function createSand(ctx) {
   }
   const onIsland = (p) => ISLANDS.some((i) => Math.hypot(p.x - i.x, p.z - i.z) < i.r);
 
-  ctx.sand = { mesh: sand, Stroke, ripple, pick, onIsland, reset: paintBase };
+  ctx.sand = {
+    mesh: sand, Stroke, ripple, pick, onIsland, setEditing, reset, undo,
+    get editing() { return editing; },
+    get canUndo() { return history.length > 0; },
+  };
 }

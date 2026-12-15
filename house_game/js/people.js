@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mesh, std, interactive, say, rand } from './util.js';
-import { groundHeight, WALL } from './garden.js';
+import { groundHeight, WALL, TEA_X } from './garden.js';
 import { SAND, ISLANDS } from './sand.js';
 
 const SKIN = 0xf0cfb0;
@@ -117,7 +117,8 @@ export function createPeople(ctx) {
     walkPose(p, t * 4, monkSt.pause > 0 ? 0 : 0.35);
     p.upper.rotation.x = 0.2 + monkSt.bow * 0.6;
     p.arms.forEach((arm) => (arm.rotation.x = 0.5 - monkSt.bow * 1.7));
-    if (monkSt.pause <= 0) {
+    if (ctx.sand.editing) stroke.pts.length = 0;
+    else if (monkSt.pause <= 0) {
       monk.updateMatrixWorld(true);
       rakeHead.getWorldPosition(headW);
       stroke.add(headW.x, headW.z);
@@ -188,7 +189,7 @@ export function createPeople(ctx) {
   const tea = person({ robe: 0x4a5a3a, sash: 0x2b2620, hair: 0x6e6a64 });
   const tp = tea.userData.parts;
   tp.legs.forEach((l) => (l.visible = false));
-  tea.position.set(-3.4, 0.72 - 0.32 * 0.95, 16.9);
+  tea.position.set(TEA_X, 0.72 - 0.32 * 0.95, 16.9);
   tea.rotation.y = Math.PI;
   tea.scale.setScalar(0.95);
   ctx.scene.add(tea);

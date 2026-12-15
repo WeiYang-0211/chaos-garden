@@ -3,6 +3,7 @@ import { rand, mesh, std, makeRockGeometry, rockMaterial, interactive, noise3, c
 import { SAND, ISLANDS } from './sand.js';
 
 export const WALL = { x: 27, zBack: -19, zFront: 14, h: 2.6 };
+export const TEA_X = -7;
 export const PAGODA_POS = new THREE.Vector3(20.5, 0, -15.2);
 
 export function createGarden(ctx) {
@@ -10,27 +11,34 @@ export function createGarden(ctx) {
   curb(ctx);
   islands(ctx);
   walls(ctx);
+  moonGate(ctx);
+  borders(ctx);
   veranda(ctx);
   path(ctx);
 }
 
 export function groundHeight(x, z) {
   const out = Math.max(Math.abs(x) - 29, z < 0 ? -z - 21 : z - 26, 0);
-  let y = smooth(clamp(out / 30, 0, 1)) * (7 + noise3(x * 0.04, 1, z * 0.04) * 5);
+  // Keep the entire sand bed flat, including an extra terrain grid cell:
+  // interpolation from the pagoda mound used to cover its north-east corner.
+  const edge = Math.max(Math.abs(x) - SAND.W / 2, Math.abs(z) - SAND.D / 2);
+  if (edge < 1.3) return 0;
+  const ridge = noise3(x * .06, 1, z * .06);
+  let y = smooth(clamp((out - 5) / 13, 0, 1)) * (3 + ridge * 2);
+  y -= smooth(clamp((out - 20) / 33, 0, 1)) * 17;
   const dp = (x - PAGODA_POS.x) ** 2 + (z - PAGODA_POS.z) ** 2;
-  y += 0.7 * Math.exp(-dp / 22);
-  const inMargin = out === 0 && (Math.abs(x) > SAND.W / 2 + 1 || Math.abs(z) > SAND.D / 2 + 1);
-  if (inMargin && z < 13) y += 0.12 * (noise3(x * 0.6, 0, z * 0.6) + 1);
+  y += .7 * Math.exp(-dp / 22) * smooth(clamp((edge - 1.3) / 1.8, 0, 1));
+  if (out === 0 && z < 13 && Math.abs(x) > 2) y += .12 * (noise3(x * .6, 0, z * .6) + 1);
   return y;
 }
 
 function ground(ctx) {
-  const size = 280, seg = 180;
+  const size = 168, seg = 140;
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
-  const moss = new THREE.Color(0x4f6a34), grass = new THREE.Color(0x7a8f4c), c = new THREE.Color();
+  const moss = new THREE.Color(0x668353), grass = new THREE.Color(0x74956e), c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     pos.setY(i, groundHeight(x, z));
@@ -52,7 +60,7 @@ function ground(ctx) {
   }
   const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(90, 90);
+  tex.repeat.set(54, 54);
   tex.colorSpace = THREE.SRGBColorSpace;
   const m = mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, roughness: 1 }));
   m.castShadow = false;
@@ -169,7 +177,7 @@ function azalea(x, z) {
 }
 
 function walls(ctx) {
-  const stone = std(0x6d6a64), plaster = std(0xdcc58f, { roughness: 0.95 }), white = std(0xf3eee0);
+  const stone = std(0x6d6a64), plaster = std(0xe6d7b6, { roughness: 0.95 }), white = std(0xf7efe0);
   const tile = std(0x3b3f45, { roughness: 0.6, metalness: 0.1 });
   const h = WALL.h;
   const seg = (x1, z1, x2, z2) => {
@@ -189,9 +197,102 @@ function walls(ctx) {
     g.add(mesh(new THREE.BoxGeometry(L + 0.9, 0.14, 0.22), tile, 0, h + 0.5, 0));
     ctx.scene.add(g);
   };
-  seg(-WALL.x, WALL.zBack, WALL.x, WALL.zBack);
+  seg(-WALL.x, WALL.zBack, -3.5, WALL.zBack);
+  seg(3.5, WALL.zBack, WALL.x, WALL.zBack);
   seg(-WALL.x, WALL.zBack, -WALL.x, WALL.zFront);
   seg(WALL.x, WALL.zBack, WALL.x, WALL.zFront);
+}
+
+// A moon gate cut all the way through the rear wall. The invisible disc makes
+// the opening itself, not just the narrow wooden frame, a usable touch target.
+function moonGate(ctx) {
+  const gate = new THREE.Group();
+  gate.position.z = WALL.zBack;
+  ctx.scene.add(gate);
+  const plaster = std(0xede2ca), wood = std(0x763d28), tile = std(0x39474b);
+  const brass = std(0xd89f51, { metalness: .3 });
+  const paper = std(0xd54b31, { emissive: 0xff5320 });
+  const haloMat = new THREE.SpriteMaterial({
+    map: ctx.glow, color: 0xff8032, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  });
+  const wall = new THREE.Shape();
+  wall.moveTo(-3.5, 0); wall.lineTo(-3.5, 4.65); wall.lineTo(3.5, 4.65); wall.lineTo(3.5, 0);
+  const hole = new THREE.Path();
+  hole.absarc(0, 2.2, 2.03, 0, 2 * Math.PI);
+  wall.holes.push(hole);
+  gate.add(mesh(new THREE.ExtrudeGeometry(wall, { depth: .65, bevelEnabled: false }), plaster, 0, 0, -.33));
+  gate.add(mesh(new THREE.CylinderGeometry(2.04, 2.04, .82, 48, 1, true).rotateX(Math.PI / 2),
+    std(0x633824, { side: THREE.DoubleSide }), 0, 2.2, 0));
+  const target = new THREE.Mesh(new THREE.CircleGeometry(2.04, 48),
+    new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+  target.position.y = 2.2;
+  gate.add(target);
+  for (const d of [-1, 1]) {
+    gate.add(mesh(new THREE.TorusGeometry(2.03, .13, 8, 48), wood, 0, 2.2, d * .36));
+    gate.add(mesh(new THREE.BoxGeometry(.28, 4.66, .91), wood, d * 3.41, 2.33, 0));
+    const x = d * 2.71;
+    const halo = new THREE.Sprite(haloMat);
+    halo.position.set(x, 3.55, 1.02);
+    halo.scale.setScalar(3.6);
+    halo.raycast = () => {};
+    gate.add(halo);
+    gate.add(mesh(new THREE.SphereGeometry(.39, 12, 8).scale(1, 1.32, 1), paper, x, 3.55, .83));
+    for (const y of [3.08, 4.02]) gate.add(mesh(new THREE.CylinderGeometry(.2, .2, .13, 10), brass, x, y, .83));
+    gate.add(mesh(new THREE.CylinderGeometry(.025, .025, .53, 5), wood, x, 4.25, .83));
+    gate.add(mesh(new THREE.ConeGeometry(.08, .46, 8), paper, x, 2.83, .83));
+  }
+  gate.add(mesh(new THREE.BoxGeometry(7.85, .23, 1.1), wood, 0, 4.55, 0));
+  const roof = new THREE.BoxGeometry(8.74, .19, 2.6, 24, 1, 12);
+  const p = roof.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i) / 4.37, z = Math.abs(p.getZ(i)) / 1.3;
+    p.setY(i, p.getY(i) + .36 * x ** 4 + .75 * (1 - z) ** 2);
+  }
+  roof.computeVertexNormals();
+  gate.add(mesh(roof, tile, 0, 4.7, 0));
+  for (let i = 0; i < 11; i++) {
+    const step = mesh(makeRockGeometry(63 + i, 0.1, 0xaba291), rockMaterial, Math.sin(i * 1.2) * .32, .1, 5.71 - i * 1.16);
+    step.scale.set(rand(.65,1.05), .1, .54);
+    gate.add(step);
+  }
+  ctx.updaters.push((dt, t) => {
+    paper.emissiveIntensity = .12 + ctx.night * 2.1;
+    haloMat.opacity = ctx.night * (.55 + .04 * Math.sin(t * 3));
+  });
+  interactive(ctx, gate, { name: '月洞门', hint: '轻触门环，昼夜交替', onClick: () => ctx.toggleNight() });
+}
+
+// Rounded karikomi beds, instanced so the whole planted border costs two draws.
+function borders(ctx) {
+  const beds = [
+    [-24,-14,3.5], [-18,-16.8,3], [-13,-16,2.1], [-7,-16.3,2.7], [-4,-17.2,1.4],
+    [5,-17,2.2], [10,-16,2.5], [15,-15,1.8], [24.8,-15.5,2.1], [25.5,-10,1.55],
+    [-24.7,-6,2.2], [-24,-1,2.4], [-25,5.5,2.6], [-23,11,2.45], [25.7,5,1.25],
+    [-.8,-27,2.3], [2.5,-28,2.5], [4.8,-30,3],
+    [-18,15,2.1], [15.5,18,1.7], [-18,19,1.45], [5,-25.5,3.5], [-6,-25,3.5],
+  ];
+  const bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), std(0xffffff, { flatShading: true }), beds.length * 8);
+  const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.064, 0), std(0xffffff), beds.length * 24);
+  const o = new THREE.Object3D(), c = new THREE.Color();
+  const greens = [0x648137, 0x52723d, 0x789746, 0x375e3e, 0x85a751];
+  beds.forEach(([x, z, r], i) => {
+    for (let j = 0; j < 8; j++) {
+      const a = j * 2.4, d = Math.sqrt(j / 8) * r, k = i * 8 + j;
+      const bx = x + Math.cos(a) * d, bz = z + Math.sin(a) * d * .65;
+      const by = groundHeight(bx, bz) + .08, size = (.95 - .063 * j) * Math.sqrt(r);
+      o.position.set(bx, by, bz); o.scale.set(size, size * .72, size * .91); o.updateMatrix();
+      bushes.setMatrixAt(k, o.matrix); bushes.setColorAt(k, c.set(greens[(i + j) % greens.length]));
+      for (let l = 0; l < 3; l++) {
+        const b = rand(0, 6.28), h = rand(.23, .92), w = Math.sqrt(1 - h * h);
+        o.position.set(bx + Math.sin(b) * size * w, by + size * h * .72, bz + Math.cos(b) * size * w * .91);
+        o.scale.setScalar(rand(.7,1.4)); o.updateMatrix();
+        flowers.setMatrixAt(k * 3 + l, o.matrix); flowers.setColorAt(k * 3 + l, c.set(i % 2 ? 0xffb4b4 : 0xffefd4));
+      }
+    }
+  });
+  bushes.castShadow = bushes.receiveShadow = true;
+  ctx.scene.add(bushes, flowers);
+  ctx.updaters.push(() => { flowers.visible = ctx.env.snow < .35; });
 }
 
 function veranda(ctx) {
@@ -210,7 +311,7 @@ function veranda(ctx) {
   const step = mesh(makeRockGeometry(42, 0), rockMaterial, 0, 0.12, -depth / 2 - 0.9);
   step.scale.set(1.3, 0.35, 0.7);
   g.add(step);
-  for (const x of [-4.2, -2.6, 3.6]) {
+  for (const x of [TEA_X - .8, TEA_X + .8, 3.6]) {
     const cush = mesh(new THREE.BoxGeometry(1, 0.12, 1), std(0x6b2f3a), x, 0.78, 0.2);
     g.add(cush);
   }

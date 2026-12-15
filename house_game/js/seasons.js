@@ -12,7 +12,7 @@ export const SEASONS = {
       cherry: { colors: SAKURA, full: 1, fall: 1.5, say: '花吹雪 · 物哀' },
       maple: { colors: [0x9bc45a, 0x86b44e, 0xb7d46c], full: 0.9, fall: 0, say: '青枫 · 新绿' },
     },
-    env: { top: 0x7fb0dc, hor: 0xe9e0cf, sun: 0xfff0d8, sunMul: 1, snow: 0, rain: 0, snowfall: 0, fogNear: 80, fogFar: 320, cloud: 0.9, cloudColor: 0xffffff },
+    env: { top: 0x86bfd1, hor: 0xffe2c4, sun: 0xfff0d8, sunMul: 1, snow: 0, rain: 0, snowfall: 0, fogNear: 80, fogFar: 320, cloud: 0.9, cloudColor: 0xffffff },
   },
   summer: {
     id: 'summer', key: '2', label: '夏 · 梅雨', sub: 'SUMMER · 梅雨',

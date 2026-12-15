@@ -82,6 +82,7 @@ export function createCritters(ctx) {
       st.root.lookAt(ahead);
       st.root.scale.setScalar(Math.max(0.001, st.vis));
       st.root.visible = st.vis > 0.02;
+      st.root.userData.interactive.disabled = st.vis < 0.5;
       const beat = 0.25 + Math.sin(st.flap) * 0.45;
       for (const { p, side } of st.pivots) p.rotation.z = side * beat;
     }

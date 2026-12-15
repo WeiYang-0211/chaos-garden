@@ -4,7 +4,20 @@ import { smooth } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const FOUND_KEY = 'zen-garden:found';
-const SAND_ENTRY = ['白砂', '点击投下石子，按住拖动耙出砂纹'];
+const SAND_ENTRY = ['白砂', '轻点投石，切换耙砂后拖动绘纹'];
+const CLUES = {
+  '白砂': '试着朝砂海里投一粒石子',
+  '蓬莱山 · 三尊石': '僧人绕行的那座大岛', '龟岛': '大岛对面，也有一片绿苔',
+  '鹤岛': '离木廊最近的小岛', '独立石': '靠近月洞门的一块孤石',
+  '月洞门': '后墙上那一轮圆月', '五重塔': '飞檐下，风来铃响',
+  '枝垂樱': '春日，风吹落一树粉雪', '枫树': '秋天去门边找一抹红',
+  '庭松': '枝叶被修剪成一层层云', '竹林': '墙外青竿，闻风而动',
+  '石灯笼': '入夜后，寻路旁的一点暖光', '鹿威し · 蹲踞': '沿木廊往塔那一侧，听竹筒敲石',
+  '青龙': '抬头，谁在庭院上空盘旋？', '龙珠': '青龙追逐的那一点光',
+  '耙砂僧': '砂上缓行，头戴斗笠', '茶人': '木廊上，有人为你沏茶',
+  '游人 · 樱': '石径上撑红伞的客人', '游人 · 雪': '石径上撑蓝伞的客人',
+  '屋顶猫': '樱树一侧的墙头，听见喵声了吗？', '蝴蝶': '春秋白昼，在砂上寻一双彩翼',
+};
 
 function loadFound() {
   try { return new Set(JSON.parse(localStorage.getItem(FOUND_KEY)) ?? []); } catch { return new Set(); }
@@ -24,40 +37,39 @@ export function createAlbum(ctx) {
   const total = entries.size;
   const count = () => [...entries.keys()].filter((n) => found.has(n)).length;
   const btn = $('btn-album'), list = $('album-list'), root = $('album');
-  const isOpen = () => root.classList.contains('show');
-
-  function render() {
+  function progress() {
     const n = count();
-    btn.textContent = n === total ? '📜 图鉴 ✓' : `📜 图鉴 ${n}/${total}`;
+    $('album-badge').textContent = n === total ? '齐' : `${n}/${total}`;
+    btn.title = `查看图鉴，已收录 ${n} / ${total} (C)`;
     $('album-count').textContent = `${n} / ${total}`;
     $('album-bar').style.width = `${(n / total) * 100}%`;
-    list.replaceChildren(...[...entries].map(([name, hint]) => {
+    if (n === total) $('album-note').textContent = '一庭风物，皆已入册';
+  }
+  function open() {
+    list.replaceChildren(...[...entries].map(([name, hint], i) => {
       const got = found.has(name);
       const li = document.createElement('li');
-      li.className = got ? 'got' : '';
+      li.classList.toggle('got', got);
+      li.dataset.no = String(i + 1).padStart(2, '0');
       const b = document.createElement('b');
-      b.textContent = got ? name : '？？？';
-      const s = document.createElement('small');
-      s.textContent = hint;
-      li.append(b, s);
+      b.textContent = got ? name : '未寻访';
+      const clue = document.createElement('small');
+      clue.textContent = got ? hint : CLUES[name] || hint;
+      li.append(b, clue);
       return li;
     }));
+    root.showModal();
   }
-  function open() { render(); root.classList.add('show'); }
-  function close() { root.classList.remove('show'); }
   function discover(name) {
     if (!entries.has(name) || found.has(name)) return;
     found.add(name);
     saveFound(found);
-    render();
+    progress();
     btn.classList.remove('pulse'); void btn.offsetWidth; btn.classList.add('pulse');
-    if (count() === total) ctx.toast('图鉴集齐 · 你已是这座庭院的禅者');
+    ctx.toast(count() === total ? '图鉴集齐 · 一庭风物皆入册' : `图鉴新收录 · ${name}`);
   }
-  root.addEventListener('click', (e) => {
-    if (e.target === root || e.target.closest('[data-close]')) close();
-  });
-  render();
-  return { discover, open, close, isOpen, toggle: () => (isOpen() ? close() : open()) };
+  progress();
+  return { discover, open };
 }
 
 // 禅签: a vertical paper slip with a random verse, reshuffled on each draw.
@@ -97,63 +109,60 @@ export function createFortune(ctx) {
     $('fortune-yi').textContent = `宜 ${yi}\n忌 ${ji}`;
     $('fortune-note').textContent = SEASON_NOTE[ctx.season.id];
     slip.classList.remove('again'); void slip.offsetWidth; slip.classList.add('again');
-    root.classList.add('show');
+    if (!root.open) root.showModal();
     ctx.sfx.chime();
   }
-  function close() { root.classList.remove('show'); }
   $('fortune-again').addEventListener('click', draw);
-  root.addEventListener('click', (e) => {
-    if (e.target === root || e.target.closest('[data-close]')) close();
-  });
-  return { draw, close, isOpen: () => root.classList.contains('show') };
+  return { draw };
 }
 
-// 调息: a 4-4-4-4 box-breathing guide. The ring is driven from the frame loop, so it stays
-// in step with the rest of the scene and pauses along with it.
-const BREATH_NAMES = ['吸', '停', '呼', '停'];
+// Use elapsed seconds, not the (capped) physics step; pause in background tabs.
+const BREATH_NAMES = ['吸气', '停留', '呼气', '停留'];
 const BREATH_TONES = [392, 330, 294, 262];
-
 export function createBreath(ctx) {
   const root = $('breath'), ring = $('breath-ring'), label = $('breath-label');
-  let on = false, t = 0, phase = -1;
-  function set(v) {
-    on = v; t = 0; phase = -1;
-    root.classList.toggle('show', v);
+  const seconds = $('breath-seconds');
+  let t = 0, phase = -1;
+  function open() {
+    t = 0; phase = -1;
+    root.showModal();
+    update(0);
   }
   function update(dt) {
-    if (!on) return;
-    t += dt;
-    const cycle = t % 16; // 4 s in, 4 s hold, 4 s out, 4 s hold
-    const p = Math.floor(cycle / 4);
-    const k = smooth((cycle % 4) / 4);
+    if (!root.open) return;
+    t = (t + dt) % 16;
+    const p = Math.floor(t / 4);
+    const k = smooth((t % 4) / 4);
     const s = p === 0 ? k : p === 1 ? 1 : p === 2 ? 1 - k : 0;
-    ring.style.transform = `scale(${(0.55 + 0.45 * s).toFixed(3)})`;
+    ring.style.transform = ctx.reducedMotion ? 'none' : `scale(${(0.62 + 0.38 * s).toFixed(3)})`;
+    const remaining = String(4 - Math.floor(t % 4));
+    if (seconds.textContent !== remaining) seconds.textContent = remaining;
     if (p !== phase) {
       phase = p;
       label.textContent = BREATH_NAMES[p];
       ctx.sfx.tone(BREATH_TONES[p], 1.2, { gain: 0.035, attack: 0.3 });
     }
   }
-  return {
-    toggle() { set(!on); return on; },
-    close() { if (on) set(false); },
-    update,
-    get isOn() { return on; },
-  };
+  return { open, update };
 }
 
 // 拍照: must be called right after renderer.render() in the same frame, while the drawing
 // buffer still holds the picture. Saves the canvas only; overlays are DOM and not included.
 export function savePhoto(ctx, canvas) {
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  const a = document.createElement('a');
-  a.href = canvas.toDataURL('image/png');
-  a.download = `zen-garden-${ctx.season.id}-${stamp}.png`;
-  document.body.append(a);
-  a.click();
-  a.remove();
+  const name = `zen-garden-${ctx.season.id}-${stamp}.png`;
+  canvas.toBlob(blob => {
+    if (!blob) { ctx.toast('未能生成照片，请重试'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    ctx.toast('已生成庭院照片');
+  }, 'image/png');
   const sh = $('shutter');
   sh.classList.remove('go'); void sh.offsetWidth; sh.classList.add('go');
   ctx.sfx.noise(0.06, { gain: 0.3, freq: 3500, q: 0.6, type: 'highpass' });
-  ctx.toast('已存下这一刻');
 }

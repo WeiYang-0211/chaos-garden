@@ -13,48 +13,52 @@ import { createCritters } from './critters.js';
 import { createAlbum, createFortune, createBreath, savePhoto } from './fun.js';
 import { SEASONS, makeEnv, createSeasons } from './seasons.js';
 import { createWeather } from './weather.js';
+import { createView } from './view.js';
+import { createInput } from './input.js';
 
 // Touch screens and narrow windows run a lighter profile (pixel ratio here, shadow map in scenery.js).
 const lowPower = matchMedia('(pointer: coarse)').matches || innerWidth < 700;
 // Root pitch (Hz) of the generative zen music, one per season.
 const MUSIC_ROOT = { spring: 146.83, summer: 110, autumn: 164.81, winter: 123.47 };
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('garden'), antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 1500);
-const HOME_CAM = new THREE.Vector3(-8, 15, 34), HOME_TARGET = new THREE.Vector3(1, 2, -3);
-camera.position.copy(HOME_CAM);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(HOME_TARGET);
-controls.enableDamping = true;
 controls.maxPolarAngle = Math.PI * 0.48;
 controls.minDistance = 4;
-controls.maxDistance = 90;
+controls.maxDistance = 75;
 controls.autoRotateSpeed = 0.5;
 
-const $ = (id) => document.getElementById(id);
-const toastEl = $('toast');
+const $ = id => document.getElementById(id);
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+controls.enableDamping = !reducedMotion.matches;
+reducedMotion.addEventListener('change', () => { controls.enableDamping = !reducedMotion.matches; });
+const seasons = Object.values(SEASONS);
+const hashSeason = () => seasons.find(s => s.id === location.hash.slice(1));
+const startSeason = hashSeason() || SEASONS.spring;
+const hideHint = () => $('hint').classList.add('hidden');
 let toastTimer;
-const startSeason = SEASONS[location.hash.slice(1)] || SEASONS.spring;
 const ctx = {
-  scene, camera, renderer, controls, lowPower,
+  scene, camera, renderer, controls, lowPower, toggleNight,
   sfx: new Sfx(),
   updaters: [], interactives: [], lanterns: [],
   night: 0, nightTarget: 0, windGust: 0, shake: 0,
   season: startSeason, env: makeEnv(startSeason),
   uTime: { value: 0 }, uWind: { value: 1 },
+  get reducedMotion() { return reducedMotion.matches; },
   toast(msg) {
-    toastEl.textContent = msg;
-    toastEl.style.opacity = 1;
+    hideHint();
+    $('toast').textContent = msg;
+    $('toast').classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toastEl.style.opacity = 0), 1800);
+    toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2000);
   },
 };
 
@@ -70,241 +74,184 @@ createCritters(ctx);
 createWeather(ctx);
 const setSeason = createSeasons(ctx); // last: patches every material already in the scene
 ctx.uSnow.value = ctx.env.snow;
-window.__garden = ctx; // handy for poking at the scene from devtools
+window.__garden = ctx;
 
-// Built once the scene is complete, so the album can list everything clickable in it.
 const album = createAlbum(ctx);
 const fortune = createFortune(ctx);
 const breath = createBreath(ctx);
+const view = createView(ctx);
+const input = createInput(ctx, view, album);
 let snapshotPending = false;
 
-// ——— picking ———
-const raycaster = new THREE.Raycaster();
-raycaster.params.Line.threshold = 0.05;
-const ndc = new THREE.Vector2();
-const tooltip = $('tooltip');
-const el = renderer.domElement;
-let pointerIn = false, mouse = { x: 0, y: 0 }, down = null, stroke = null, raking = false, follow = false, returning = 0;
-
-const setNdc = (e) => ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-
-function pick() {
-  raycaster.setFromCamera(ndc, camera);
-  const sandPt = ctx.sand.pick(raycaster);
-  const sandD = sandPt ? sandPt.distanceTo(camera.position) : Infinity;
-  for (const h of raycaster.intersectObjects(ctx.interactives, true)) {
-    if (h.distance > sandD + 0.05) break;
-    let o = h.object;
-    while (o && !o.userData.interactive) o = o.parent;
-    if (o) return { info: o.userData.interactive, hit: h };
-  }
-  return sandPt ? { sand: sandPt } : null;
-}
-
-// Capture phase so we can disable OrbitControls before it sees a rake stroke begin.
-el.addEventListener('pointerdown', (e) => {
-  ctx.sfx.init();
-  setNdc(e);
-  down = { x: e.clientX, y: e.clientY, t: performance.now() };
-  if (raking && e.button === 0) {
-    raycaster.setFromCamera(ndc, camera);
-    const p = ctx.sand.pick(raycaster);
-    if (p) {
-      stroke = new ctx.sand.Stroke();
-      album.discover('白砂');
-      if (!ctx.sand.onIsland(p)) stroke.add(p.x, p.z);
-      controls.enabled = false;
-      try { el.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }
-    }
-  }
-}, { capture: true });
-
-el.addEventListener('pointermove', (e) => {
-  setNdc(e);
-  pointerIn = true;
-  mouse = { x: e.clientX, y: e.clientY };
-  if (!stroke) return;
-  raycaster.setFromCamera(ndc, camera);
-  const p = ctx.sand.pick(raycaster);
-  if (!p || ctx.sand.onIsland(p)) { stroke.pts.length = 0; return; }
-  if (stroke.add(p.x, p.z) && Math.random() < 0.2) ctx.sfx.rake();
-});
-el.addEventListener('pointerleave', () => { pointerIn = false; tooltip.style.opacity = 0; });
-
-window.addEventListener('pointerup', (e) => {
-  if (stroke) { stroke = null; controls.enabled = !follow; down = null; return; }
-  if (!down) return;
-  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-  const quick = performance.now() - down.t < 450;
-  down = null;
-  if (moved > 6 || !quick || e.target !== el) return;
-  setNdc(e);
-  const r = pick();
-  if (!r) return;
-  if (r.info) { r.info.onClick(r.hit.point, r.hit.object); album.discover(r.info.name); }
-  else if (!ctx.sand.onIsland(r.sand)) { ctx.sand.ripple(r.sand.x, r.sand.z); ctx.sfx.pebble(); album.discover('白砂'); }
-});
-
-function updateHover() {
-  if (!pointerIn || stroke) { tooltip.style.opacity = 0; return; }
-  const r = pick();
-  let html = '';
-  if (r?.info) html = `${r.info.name}<small>${r.info.hint}</small>`;
-  else if (r?.sand) html = `白砂<small>${raking ? '按住拖动耙出砂纹' : '点击投下石子'}</small>`;
-  el.style.cursor = r?.info ? 'pointer' : '';
-  tooltip.innerHTML = html;
-  tooltip.style.opacity = html ? 1 : 0;
-  tooltip.style.left = mouse.x + 'px';
-  tooltip.style.top = mouse.y + 'px';
-}
-
-// ——— UI ———
+// ——— Environment and view controls ———
 const press = (id, v) => $(id).setAttribute('aria-pressed', String(v));
 function toggleNight() {
   ctx.sfx.init();
   ctx.nightTarget = ctx.nightTarget ? 0 : 1;
-  ctx.lanterns.forEach((l) => (l.manual = null));
+  ctx.lanterns.forEach(l => { l.manual = null; });
+  document.body.classList.toggle('night', !!ctx.nightTarget);
   press('btn-night', !!ctx.nightTarget);
   ctx.sfx.chime();
-  ctx.toast(ctx.nightTarget ? '夜 · 月下禅庭' : '昼 · 晴空白砂');
+  ctx.toast(ctx.nightTarget ? '夜 · 月下禅庭' : '昼 · 庭院初明');
 }
-function toggleRake() {
-  raking = !raking;
-  press('btn-rake', raking);
-  document.body.classList.toggle('raking', raking);
-  ctx.toast(raking ? '耙砂模式：在白砂上拖动' : '视角模式');
-}
-function toggleFollow() {
-  follow = !follow;
-  press('btn-follow', follow);
-  controls.enabled = !follow;
-  if (!follow) returning = 2;
+function toggleSound() {
+  ctx.sfx.setEnabled(!ctx.sfx.enabled);
+  ctx.sfx.init();
+  press('btn-sound', ctx.sfx.enabled);
+  press('btn-music', ctx.sfx.music);
+  ctx.sfx.click();
+  ctx.toast(ctx.sfx.enabled ? '已开启声音' : '已静音');
 }
 function toggleMusic() {
+  if (!ctx.sfx.enabled) { ctx.toast('请先开启声音'); return; }
   ctx.sfx.init();
-  if (!ctx.sfx.enabled) { ctx.toast('先打开声音，再听禅乐'); return; }
+  if (!ctx.sfx.ctx) { ctx.toast('浏览器不支持播放声音'); return; }
   if (ctx.sfx.music) ctx.sfx.stopMusic(); else ctx.sfx.startMusic();
   press('btn-music', ctx.sfx.music);
-  ctx.toast(ctx.sfx.music ? '禅乐 · 随季节流转' : '禅乐 · 止');
+  ctx.toast(ctx.sfx.music ? '禅乐 · 随四季流转' : '已停止禅乐');
 }
-function toggleBreath() {
-  ctx.sfx.init();
-  press('btn-breath', breath.toggle());
-}
-function takePhoto() { snapshotPending = true; }
-
-$('btn-night').addEventListener('click', toggleNight);
-$('btn-rake').addEventListener('click', toggleRake);
-$('btn-follow').addEventListener('click', toggleFollow);
-$('btn-rotate').addEventListener('click', () => { controls.autoRotate = !controls.autoRotate; press('btn-rotate', controls.autoRotate); });
-$('btn-reset').addEventListener('click', () => { ctx.sfx.init(); ctx.sand.reset(); ctx.sfx.rake(); ctx.toast('砂纹已重新耙平'); });
-$('btn-sound').addEventListener('click', () => {
-  ctx.sfx.init();
-  ctx.sfx.enabled = !ctx.sfx.enabled;
-  press('btn-sound', ctx.sfx.enabled);
-  if (!ctx.sfx.enabled && ctx.sfx.music) { ctx.sfx.stopMusic(); press('btn-music', false); }
-});
-$('btn-fortune').addEventListener('click', () => { ctx.sfx.init(); fortune.draw(); });
-$('btn-music').addEventListener('click', toggleMusic);
-$('btn-breath').addEventListener('click', toggleBreath);
-$('btn-album').addEventListener('click', () => album.toggle());
-$('btn-photo').addEventListener('click', takePhoto);
-window.addEventListener('keydown', (e) => {
-  if (e.repeat || e.ctrlKey || e.metaKey) return;
-  const k = e.key.toLowerCase();
-  if (k === 'escape') {
-    album.close();
-    fortune.close();
-    if (breath.isOn) { breath.close(); press('btn-breath', false); }
+function changeMode(id) {
+  input.stop();
+  view.select(id);
+  const mode = view.mode;
+  $('btn-undo').disabled = !ctx.sand.canUndo;
+  $('toast').classList.remove('show');
+  if (mode === 'rake') {
+    ctx.sfx.init();
+    ctx.toast('在白砂上拖动，画出砂纹');
   }
-  else if (k === 'n') toggleNight();
-  else if (k === 'r') toggleRake();
-  else if (k === 'f') toggleFollow();
-  else if (k === 'c') album.toggle();
-  else if (k === 'd') { ctx.sfx.init(); fortune.draw(); }
-  else if (k === 'm') toggleMusic();
-  else if (k === 'b') toggleBreath();
-  else if (k === 'p') takePhoto();
-  else { const s = Object.values(SEASONS).find((s) => s.key === k); if (s) chooseSeason(s.id); }
+  if (mode === 'follow') ctx.toast('跟随青龙 · 再点随龙返回');
+}
+const actions = {
+  home: () => changeMode('home'), rake: () => changeMode('rake'),
+  rotate: () => changeMode('rotate'), follow: () => changeMode('follow'),
+  night: toggleNight, sound: toggleSound, music: toggleMusic,
+  album: album.open, help: () => $('help').showModal(),
+  fortune: () => { ctx.sfx.init(); fortune.draw(); },
+  breath: () => { ctx.sfx.init(); breath.open(); },
+  photo: () => { ctx.sfx.init(); snapshotPending = true; },
+};
+for (const [id, run] of Object.entries(actions)) {
+  $(`btn-${id}`).addEventListener('click', () => {
+    if ($(id)?.tagName === 'DIALOG') input.stop();
+    run();
+  });
+}
+
+// Native dialogs handle focus trapping, Escape and restoring the trigger.
+for (const box of document.querySelectorAll('dialog')) {
+  box.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) box.close();
+    if (e.target !== box) return;
+    const rect = box.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) box.close();
+  });
+}
+const shortcuts = {
+  '0': 'home', n: 'night', r: 'rake', a: 'rotate', f: 'follow',
+  c: 'album', d: 'fortune', b: 'breath', m: 'music', p: 'photo', s: 'sound', h: 'help', '?': 'help',
+};
+window.addEventListener('keydown', e => {
+  if (e.repeat || e.altKey || e.isComposing) return;
+  const k = e.key.toLowerCase();
+  const dialog = document.querySelector('dialog[open]');
+  if (e.ctrlKey || e.metaKey) {
+    if (!dialog && ctx.sand.editing && k === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      $('btn-undo').click();
+    }
+    return;
+  }
+  if (dialog) {
+    if (shortcuts[k] === dialog.id) {
+      if (dialog.id === 'fortune') fortune.draw(); else dialog.close();
+    }
+    return;
+  }
+  if (k === 'escape' && view.mode !== 'home') changeMode('home');
+  else if (Object.hasOwn(shortcuts, k)) $(`btn-${shortcuts[k]}`).click();
+  else {
+    const season = seasons.find(s => s.key === k);
+    if (season) chooseSeason(season);
+  }
 });
 
-// ——— season picker ———
+// ——— Season picker ———
 const seasonBar = $('seasons');
-function chooseSeason(id) {
-  if (id !== ctx.season.id) ctx.sfx.init();
-  setSeason(id);
-  ctx.sfx.musicRoot = MUSIC_ROOT[ctx.season.id];
-  for (const b of seasonBar.querySelectorAll('button')) {
-    const on = b.dataset.season === ctx.season.id;
-    b.setAttribute('aria-checked', String(on));
+function chooseSeason(season) {
+  if (!season) return;
+  if (season !== ctx.season) ctx.sfx.init();
+  setSeason(season.id);
+  ctx.sfx.musicRoot = MUSIC_ROOT[season.id];
+  for (const b of seasonBar.children) {
+    const on = b.dataset.season === season.id;
+    b.setAttribute('aria-checked', on);
     b.tabIndex = on ? 0 : -1;
   }
-  $('panel-sub').textContent = ctx.season.sub;
 }
-for (const s of Object.values(SEASONS)) {
+for (const s of seasons) {
   const b = document.createElement('button');
   b.dataset.season = s.id;
   b.setAttribute('role', 'radio');
-  b.title = `${s.label}（快捷键 ${s.key}）`;
-  b.textContent = s.label.split(' · ')[0];
-  b.addEventListener('click', () => chooseSeason(s.id));
+  b.setAttribute('aria-label', s.label);
+  b.title = `${s.label} (${s.key})`;
+  b.innerHTML = `<svg aria-hidden="true"><use href="#i-${s.id}"/></svg>${s.label[0]}`;
+  b.addEventListener('click', () => chooseSeason(s));
   seasonBar.append(b);
 }
-seasonBar.addEventListener('keydown', (e) => {
-  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-  const ids = Object.keys(SEASONS), i = ids.indexOf(ctx.season.id);
-  chooseSeason(ids[(i + (e.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]);
+seasonBar.addEventListener('keydown', e => {
+  const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (!move) return;
+  e.preventDefault();
+  chooseSeason(seasons[(seasons.indexOf(ctx.season) + move + seasons.length) % seasons.length]);
   seasonBar.querySelector('[aria-checked="true"]').focus();
 });
-window.addEventListener('hashchange', () => SEASONS[location.hash.slice(1)] && chooseSeason(location.hash.slice(1)));
-chooseSeason(startSeason.id); // already active, so this only syncs the buttons
+window.addEventListener('hashchange', () => chooseSeason(hashSeason()));
+chooseSeason(startSeason);
 window.addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  input.stop();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, lowPower ? 1.5 : 2));
   renderer.setSize(innerWidth, innerHeight);
+  view.resize();
 });
+for (const event of ['pointerdown', 'wheel', 'keydown']) {
+  window.addEventListener(event, hideHint, { once: true, passive: true });
+}
 
-// ——— loop ———
+// ——— Loop ———
 const clock = new THREE.Clock();
-const goal = new THREE.Vector3(), look = new THREE.Vector3(), shakeOff = new THREE.Vector3();
+const shakeOff = new THREE.Vector3();
 let frame = 0;
+document.addEventListener('visibilitychange', () => clock.getDelta());
+renderer.domElement.addEventListener('webglcontextlost', () => {
+  window.loadError('图形连接已中断。若画面未自动恢复，请重新载入。');
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => { $('loading').hidden = true; });
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const t = clock.elapsedTime;
-  ctx.uTime.value = t;
+  const elapsed = clock.getDelta();
+  const dt = Math.min(elapsed, .05);
+  ctx.uTime.value += dt;
+  const t = ctx.uTime.value;
   ctx.night += (ctx.nightTarget - ctx.night) * Math.min(1, dt * 1.5);
   ctx.windGust = Math.max(0, ctx.windGust - dt);
-  ctx.uWind.value = 0.8 + Math.sin(t * 0.3) * 0.3 + Math.sin(t * 1.1) * 0.15 + ctx.windGust * 1.2;
-
+  ctx.uWind.value = .8 + Math.sin(t * .3) * .3 + Math.sin(t * 1.1) * .15 + ctx.windGust * 1.2;
   for (let i = ctx.updaters.length - 1; i >= 0; i--) {
     if (ctx.updaters[i](dt, t) === false) ctx.updaters.splice(i, 1);
   }
-
-  if (follow) {
-    const d = ctx.dragon;
-    goal.copy(d.headPos).addScaledVector(d.forward, -10).add(look.set(0, 4, 0));
-    goal.y = Math.max(goal.y, 2);
-    camera.position.lerp(goal, 1 - Math.exp(-dt * 2.5));
-    look.copy(d.headPos).addScaledVector(d.forward, 4);
-    controls.target.lerp(look, 1 - Math.exp(-dt * 4));
-    camera.lookAt(controls.target);
-  } else {
-    if (returning > 0) {
-      returning -= dt;
-      const k = 1 - Math.exp(-dt * 2.5);
-      controls.target.lerp(HOME_TARGET, k);
-      camera.position.lerp(HOME_CAM, k);
-    }
-    controls.update();
-  }
-
+  view.update(dt);
   ctx.shake = Math.max(0, ctx.shake - dt);
-  shakeOff.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(ctx.shake * 0.5);
-  camera.position.add(shakeOff);
-  if (frame++ % 2 === 0) updateHover();
-  breath.update(dt);
+  if (ctx.shake && !ctx.reducedMotion) {
+    shakeOff.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(ctx.shake * .5);
+    camera.position.add(shakeOff);
+  } else shakeOff.setScalar(0);
+  breath.update(elapsed);
   renderer.render(scene, camera);
-  if (snapshotPending) { snapshotPending = false; savePhoto(ctx, el); }
+  input.updateHover();
+  if (snapshotPending) { snapshotPending = false; savePhoto(ctx, renderer.domElement); }
   camera.position.sub(shakeOff);
-  if (frame === 3) { $('loading').style.opacity = 0; setTimeout(() => $('loading').remove(), 900); }
+  if (++frame === 3) {
+    $('loading').classList.add('ready');
+    setTimeout(() => { if ($('loading').classList.contains('ready')) $('loading').hidden = true; }, 700);
+    setTimeout(hideHint, 7000);
+  }
 });

@@ -2,7 +2,15 @@
 export class Sfx {
   constructor() { this.ctx = null; this.enabled = true; this.music = false; this.musicRoot = 146.83; this.musicTimer = null; }
 
+  setEnabled(on) {
+    this.enabled = on;
+    if (!on) this.stopMusic();
+    // Also silence already scheduled tones, reverberation and the rain loop.
+    if (this.master) this.master.gain.setTargetAtTime(on ? .6 : 0, this.ctx.currentTime, .015);
+  }
+
   init() {
+    if (!this.enabled || !(window.AudioContext || window.webkitAudioContext)) return;
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)());
     this.master = ctx.createGain();
@@ -157,7 +165,7 @@ export class Sfx {
 
   // Continuous rain bed: looped noise through a band-pass, faded by level (0..1).
   setRain(level) {
-    if (!this.ctx) return;
+    if (!this.ctx || (!this.rainGain && level < 0.01)) return;
     if (!this.rainGain) {
       const len = this.ctx.sampleRate * 2;
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);

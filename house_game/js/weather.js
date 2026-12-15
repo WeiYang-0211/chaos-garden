@@ -106,7 +106,7 @@ export function createWeather(ctx) {
     if (R > 0.7) {
       boltIn -= dt;
       if (boltIn <= 0) {
-        ctx.flash = 1; secondFlash = 0.15; boltIn = rand(8, 18);
+        ctx.flash = ctx.reducedMotion ? 0 : 1; secondFlash = ctx.reducedMotion ? -1 : 0.15; boltIn = rand(8, 18);
         ctx.sfx.thunder(rand(0.6, 1.8));
       }
     }
